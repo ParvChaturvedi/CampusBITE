@@ -4,7 +4,7 @@ import { useApp } from '../store/useApp'
 import Preview from '../components/common/Preview'
 
 export default function Splash() {
-  const user = useApp(state => state.user)
+  const user = useApp(state => state.connected)
   if (user) return <Navigate to="/home" replace />
   return (
     <Preview
@@ -13,7 +13,7 @@ export default function Splash() {
       description="Discover meals that fit your goals and budget."
     >
       <Link to="/onboarding">Get started</Link>
-      <Link to="/roadmap">View roadmap</Link>
+      {location.search.includes("auth=failed") && <p role="alert">Sign-in was cancelled or failed. Try again.</p>}
     </Preview>
   )
 }
