@@ -22,6 +22,13 @@ function CartView({state}) {
     return ()=>clearTimeout(timer)
   },[state?.expires])
   const bill = state?.summary
+  const scan=method.startsWith('qr:')
+  const appMethods=(bill?.upi ?? []).filter(m=>m.kind!=='qr')
+  function paymentOption(m){
+    return <label key={m.key} className="flex items-center gap-3 rounded-xl border border-stone-200 p-3 has-checked:bg-orange-50">
+      <input type="radio" name="payment" checked={method===m.key} onChange={()=>{select(m.key);approve(false)}} />{m.label}
+    </label>
+  }
   const preview=state?.preview
   const [address,setAddress]=useState(preview?.selected || '')
   useEffect(()=>{
@@ -35,11 +42,11 @@ function CartView({state}) {
     },0)
     return ()=>{active=false;clearTimeout(timer)}
   },[state,navigate])
-  async function refresh(){
+  async function refresh(destination=address){
     setBusy(true)
     setError('')
     try{
-      const result=await api.checkout({action:'open',addressId:address})
+      const result=await api.checkout({action:'open',addressId:destination})
       navigate(result.payment?'/payment':'/cart',{replace:true,state:{...result,quantity:result.summary?.quantity}})
     }catch(err){setError(err.message)}
     finally{setBusy(false)}
@@ -52,6 +59,13 @@ function CartView({state}) {
         {item.quantity} × {item.name}<p className="text-sm text-stone-600">{item.choices.join(' · ')}</p>
       </div>)}
       <p role="status" className="my-4 rounded-xl bg-orange-50 p-4 text-sm">{preview.message}</p>
+      {preview.alternate && <div className="mb-5 rounded-xl border border-orange-200 p-4">
+        <h2 className="font-bold">Address on your Swiggy cart</h2>
+        <p className="my-2 text-sm">{preview.addresses.find(a=>a.id===preview.alternate)?.label}</p>
+        <button disabled={busy} onClick={()=>refresh(preview.alternate)} className="w-full rounded-xl bg-swiggy p-3 font-bold disabled:opacity-50">
+          {busy?'Checking Swiggy…':'Review bill for this address'}
+        </button>
+      </div>}
       {preview.addresses?.length>0 && <label className="block font-bold">Deliver to
         <select className="mt-2 w-full rounded-xl border p-3 text-sm font-normal" value={address} disabled={busy} onChange={e=>setAddress(e.target.value)}>
           {preview.addresses.map(a=><option key={a.id} value={a.id}>{a.label}{a.id===preview.alternate?' (cart address)':''}</option>)}
@@ -61,7 +75,7 @@ function CartView({state}) {
     </>}
     {error && <p className="my-3 text-red-800" role="alert">{error}</p>}
     {!preview && !error ? <p>Loading your cart…</p> :
-      <button disabled={busy} onClick={refresh} className="my-4 w-full rounded-xl bg-swiggy p-4 font-bold">{busy?'Checking Swiggy…':'Refresh bill'}</button>}
+      <button disabled={busy} onClick={()=>refresh()} className="my-4 w-full rounded-xl bg-swiggy p-4 font-bold">{busy?'Checking Swiggy…':'Refresh bill'}</button>}
     <Link to="/discover" className="block font-bold text-orange-800">Back to Discover</Link>
   </section>
   if (!bill) return <div>{state?.orderId && <><h1 className="mb-4 text-xl font-bold">Order confirmed · {state.orderId}</h1>
@@ -126,12 +140,15 @@ function CartView({state}) {
         <Link className="mt-3 block font-bold text-orange-900 underline" to="/payment">Review previous payment</Link>
       </div> : expired ? <p role="status">This bill expired. Refresh it to check the latest charges and choose payment again.</p> : changed || !bill.ready ? <p>{bill.groups.length ? 'Apply your required choices to review the final total.' : 'Swiggy could not verify available extras. Refresh the bill.'}</p> : bill.cash || bill.upi?.length ? <>
         <h2 className="font-bold">Choose payment method</h2>
-        {[...(bill.upi ?? []).filter(m=>m.kind==='qr'),...(bill.cash ? [{key:'cash',label:'Cash on delivery'}] : []),...(bill.upi ?? []).filter(m=>m.kind!=='qr')].map(m =>
-          <label key={m.key} className="flex items-center gap-3 rounded-xl border border-stone-200 p-3 has-checked:bg-orange-50">
-            <input type="radio" name="payment" checked={method===m.key} onChange={()=>{select(m.key);approve(false)}} />{m.label}
-          </label>)}
+        {(bill.upi ?? []).filter(m=>m.kind==='qr').map(paymentOption)}
+        {scan && <p className="text-sm">Confirm the order below to display the QR. Scan it with your UPI app on another device.</p>}
+        {bill.cash && paymentOption({key:'cash',label:'Cash on delivery'})}
+        {appMethods.length>0 && <details open={!!method && !scan && method!=='cash'}>
+          <summary className="cursor-pointer py-2 font-semibold">Pay with a UPI app on this device</summary>
+          <div className="space-y-2">{appMethods.map(paymentOption)}</div>
+        </details>}
         <label className="flex items-start gap-3 text-sm"><input className="mt-1" type="checkbox" disabled={!method} checked={approved} onChange={e => approve(e.target.checked)} />I confirm this order, delivery address and payment of ₹{bill.total}.</label>
-        <button disabled={!method || !approved || !!error} onClick={() => send('confirm')} className="w-full rounded-xl bg-swiggy p-4 font-bold disabled:opacity-50">{method && method !== 'cash' ? 'Order and pay by UPI' : 'Place real order'} · ₹{bill.total}</button>
+        <button disabled={busy || !method || !approved || !!error} onClick={() => send('confirm')} className="w-full rounded-xl bg-swiggy p-4 font-bold disabled:opacity-50">{scan ? (busy?'Requesting QR…':'Place order & show UPI QR') : method && method !== 'cash' ? 'Order and pay by UPI' : 'Place real order'} · ₹{bill.total}</button>
       </> : <p>No supported payment method is available. Refresh the bill or check Swiggy.</p>}
       {error && <p role="alert" className="text-red-800">{error}</p>}
       <button onClick={() => send('review')} className="font-semibold text-orange-800">{busy ? 'Checking with Swiggy…' : 'Refresh bill'}</button>

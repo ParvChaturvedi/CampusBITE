@@ -125,20 +125,21 @@ function verifiedCart(raw, savedId, addresses, hasMore) {
   // independently verify the populated cart after update, before payment.
   if(state==='empty') return {addressId:savedId,data:{items:[],item_count:0}}
   if (!ids.length) reject('CART_ADDRESS_MISSING')
+  // An exact saved ID can disambiguate a shorter numeric alias in another layer.
+  const exact=addresses.filter(a=>ids.includes(String(a.id)))
   const matches=addresses.filter(a=>ids.every(value=>matchesAddress(String(a.id),value)))
+  const resolved=matches.length===1 && exact.length<=1 && (!hasMore ||
+    (exact.length===1 && exact[0]===matches[0])) ? matches[0] : null
   if (!ids.every(value=>matchesAddress(savedId,value))) {
-    const alternate=!hasMore && matches.length===1 ? matches[0] : null
+    const alternate=resolved
     throw Object.assign(new Error('Cart address conflict'),{
       code:'CART_ADDRESS_MISMATCH',
       cartAddress:alternate ? {id:String(alternate.id),label:alternate.addressTag || alternate.addressCategory || alternate.addressLine} : null,
     })
   }
-  for(const returned of ids){
-    if(returned!==savedId && (hasMore ||
-        addresses.some(a=>String(a.id)!==savedId && matchesAddress(String(a.id),returned))))
-      reject('CART_ADDRESS_AMBIGUOUS')
-  }
-  return {...view,addressId:ids.at(-1) ?? savedId,data:cart}
+  if(!resolved || String(resolved.id)!==savedId || exact.length>1)
+    reject('CART_ADDRESS_AMBIGUOUS')
+  return {...view,addressId:ids.includes(savedId) ? savedId : ids.at(-1),data:cart}
 }
 
 export function summarize(raw, choice, address, quantity) {
@@ -352,7 +353,15 @@ export async function checkout(req, res, next, connect = withFood) {
           return verifiedCart(result,addressId,addresses,hasMore)
         } catch(error) {
           if(error.code?.startsWith?.('CART_ADDRESS_') && (opening || action==='review' || mutation || placing || applying)){
-            preview(result,'Swiggy could not verify delivery to the selected address. Choose a saved address to request a fresh bill.',error.cartAddress)
+            console.warn('Cart address verification',error.code,{stage,hasMore:Boolean(hasMore),alternate:Boolean(error.cartAddress)})
+            const message=error.cartAddress
+              ? 'Your cart is linked to a different saved address. Check it below before requesting a new bill.'
+              : error.code==='CART_ADDRESS_MISSING'
+                ? 'Swiggy returned the items without a delivery address. Refresh the bill or check the cart address in Swiggy.'
+                : error.code==='CART_ADDRESS_AMBIGUOUS'
+                  ? 'Swiggy returned an incomplete address ID. Confirm your delivery address in Swiggy, then refresh the bill.'
+                  : 'The cart address could not be matched to your saved addresses. Check the cart in Swiggy before refreshing.'
+            preview(result,message,error.cartAddress)
             return null
           }
           if(initial && action==='add' && error.code==='CART_ADDRESS_MISMATCH'){

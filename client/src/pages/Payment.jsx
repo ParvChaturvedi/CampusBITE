@@ -13,7 +13,8 @@ export default function Payment() {
   const [stopping,setStopping]=useState(false)
   const [now,tick]=useState(Date.now)
   const seconds=Math.max(0,Math.ceil(((payment?.deadline ?? 0)-now)/1000))
-  const link = seconds && !stopping ? payment?.link : null
+  const link = seconds && !stopping && !payment?.statusOnly && !payment?.stopped && payment?.state==='pending' ? payment.link : null
+  useEffect(()=>{window.scrollTo(0,0)},[])
   useEffect(()=>{
     if(payment?.state!=='pending' || payment.deadline<=Date.now()) return
     const timer=setInterval(()=>{
@@ -37,11 +38,11 @@ export default function Payment() {
   useEffect(() => {
     if (!link || payment.kind !== 'qr') return
     let active = true
-    import('qrcode').then(m => m.default.toDataURL(link,{width:320,margin:4}))
+    import('qrcode').then(m => m.default.toDataURL(link,{width:640,margin:4}))
       .then(src => { if (active) setQr({link,src}) })
-      .catch(() => { if (active) setError('Could not display the QR. Check Swiggy before retrying.') })
+      .catch(() => { if (active) setError('Could not display the QR. Check payment status to reload this code without placing another order.') })
     return () => { active = false }
-  },[link,payment?.kind])
+  },[link,payment?.kind,attempt])
   useEffect(() => {
     if(stopping)return
     let active = true
@@ -73,7 +74,7 @@ export default function Payment() {
         {link && !error && <div className="rounded-2xl border border-stone-200 p-4 text-center">
           {payment.kind === 'qr' ? <>
             <p>Scan with your UPI app</p>
-            {qr?.link===link && <img src={qr.src} alt="Swiggy payment QR" className="mx-auto w-full max-w-80" />}
+            {qr?.link===link ? <img src={qr.src} alt="Swiggy payment QR" className="mx-auto w-full max-w-80" /> : <p role="status" className="py-6">Preparing UPI QR…</p>}
           </> : <a className="block rounded-xl bg-swiggy p-3 font-bold" href={link} rel="noreferrer">Open UPI app</a>}
           <p className="text-sm">Verify the amount and approve only in your UPI app. Return here to check confirmation.</p>
         </div>}
