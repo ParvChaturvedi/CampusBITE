@@ -1,7 +1,23 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { checkout, rememberMeals } from '../src/services/checkout.js'
+import { checkout, rememberMeals, summarize, matchesAddress } from '../src/services/checkout.js'
 import { normalizeMeals } from '../src/models/meal.js'
+
+test('short cart ID and free default portion are verified without accepting arbitrary IDs or paid changes',()=>{
+  const choice={addressId:'123456789__IN_branch',restaurantId:'r',id:'42',price:99,options:{groups:[]}}
+  const variant={variation_id:3,group_id:4,name:'Half [300 Ml]',price:0}
+  const raw={addressId:'123456789',data:{cart_id:'c',restaurant:{id:'r'},
+    items:[{menu_item_id:42,quantity:1,variants:[variant],addons:[],valid_addons:[]}],
+    pricing:{item_total:99,delivery_charge:51,taxes_and_charges:25.48,to_pay:175}}}
+  const bill=summarize(raw,choice,'Campus',1)
+  assert.equal(bill.total,'175.00')
+  assert.equal(bill.variants[0].name,'Half [300 Ml]')
+  assert.equal(matchesAddress(choice.addressId,'12345678'),false)
+  assert.equal(summarize({...raw,addressId:'987654321'},choice,'Campus',1),null)
+  assert.equal(summarize(raw,{...choice,variants:[{group:'4',id:'7'}]},'Campus',1),null)
+  variant.price=10
+  assert.equal(summarize(raw,choice,'Campus',1),null)
+})
 
 test('add-on groups are checked in the cart, missing required variants still block selection', () => {
   const row = { name:'Bread', restaurant_id:'r', menu_item_id:'d', price:100, hasAddons:true }

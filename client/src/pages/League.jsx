@@ -19,7 +19,7 @@ export default function League(){
     const body=Object.fromEntries(new FormData(event.currentTarget))
     setBusy(true)
     try {
-      await api.community('league',{action:data.campus?'leave':'join',...body})
+      await api.community('league',{action:me?'leave':'join',...body})
       setData(null)
       reload(v=>v+1)
     }catch(err){setError(err.message)}
@@ -51,7 +51,7 @@ export default function League(){
         <label>Public nickname<input required maxLength={24} name="nickname" className="mt-1 w-full rounded-xl bg-white p-3"/></label>
         <button disabled={busy} className="rounded-xl bg-swiggy p-3 font-bold">Join League</button>
       </form> : <>
-        <p className="my-3 break-words text-sm text-stone-600">{data.campus} · {data.board.length} participants</p>
+        <p className="my-3 break-words text-sm text-stone-600">{data.campus} · {data.board.length} {data.board.length===1?'participant':'participants'}</p>
         <ol>{data.board.map((row,i)=><li key={i} className={'flex items-center gap-3 rounded-xl p-3 text-sm '+(row.me?'bg-emerald-50 text-emerald-950':'')}>
           <span>#{data.board.findIndex(r=>r.points===row.points)+1}</span>
           <strong className="min-w-0 flex-1 break-words">{row.nickname}{row.me?' (you)':''}</strong><span>{row.points} pts</span>

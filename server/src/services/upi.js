@@ -15,13 +15,24 @@ export function methodsFor(view) {
   return [...methods.values()].sort((a,b)=>a.key.localeCompare(b.key))
 }
 
-export function startPayment(order, summary, method, addressId) {
-  if (!order.orderId || !order.paasId || order.addressId !== addressId ||
-      (order.cartId && order.cartId !== summary.cartId)) throw new Error('Invalid payment context')
-  const {orderId,cartId,lat,lng,paasId} = order
-  const context = {orderId,addressId}
-  if (cartId) context.cartId = cartId
-  if (Number.isFinite(lat) && Number.isFinite(lng)) Object.assign(context,{lat,lng})
+export function startPayment(order, summary, method, addressId, savedId=addressId) {
+  const returned=String(order.addressId ?? '').trim()
+  const identifier=v=>typeof v==='string'?v.trim():Number.isSafeInteger(v)?String(v):''
+  const orderId=identifier(order.orderId)
+  const paasId=identifier(order.paasId)
+  if (!orderId || !paasId) throw Object.assign(new Error('Missing payment identifier'),
+    {code:!orderId?'PAYMENT_ORDER_ID_MISSING':'PAYMENT_PAAS_ID_MISSING'})
+  // The placement response owns the confirmation context, including its cart ID.
+  const {lat,lng}=order
+  const cartId=identifier(order.cartId)
+  const context={orderId}
+  const statusOnly=!returned || ![String(addressId),String(savedId)].includes(returned)
+  if(statusOnly) console.warn('Payment status only',returned?'ADDRESS_MISMATCH':'ADDRESS_MISSING')
+  else {
+    context.addressId=returned
+    if(cartId) context.cartId=cartId
+    if(Number.isFinite(lat) && Number.isFinite(lng)) Object.assign(context,{lat,lng})
+  }
   const interval = Math.max(2000, Number(order.pollingIntervalInMs) || 5000)
   const until = Date.now() + (Number(order.maxTimeToPollForInMs) || 180000)
   let link = null
@@ -35,12 +46,17 @@ export function startPayment(order, summary, method, addressId) {
       if (bridge.protocol === 'https:' && /(^|\.)swiggy\.com$/.test(bridge.hostname)) link = bridge.href
     }
   } catch { /* Status checks remain available without a usable link. */ }
-  return {context,paasId,interval,until,next:Date.now()+interval,link,kind:method.kind,total:summary.total,state:'pending'}
+  return {context,paasId,interval,until,next:Date.now()+interval,statusOnly,
+    link:statusOnly?null:link,kind:method.kind,total:summary.total,state:'pending'}
 }
 
 export function publicPayment(p) {
   return {state:p.state,orderId:p.context.orderId,total:p.total,kind:p.kind,
-    link:p.state === 'pending' && Date.now()<p.until ? p.link : null,
+    stopped:!!p.stopped,
+    expired:p.state==='pending' && Date.now()>=p.until,
+    statusOnly:!!p.statusOnly,
+    canDismiss:p.state==='uncertain' && !p.paasId,
+    link:!p.stopped && p.state === 'pending' && Date.now()<p.until ? p.link : null,
     delay:Math.max(0,p.next-Date.now()), remaining:Math.max(0,p.until-Date.now())}
 }
 
@@ -49,13 +65,21 @@ export async function checkPayment(p,call) {
   p.next = Date.now()+p.interval
   const result = await call('check_payment_status',{...p.context,paasId:p.paasId})
   const s = result.data ?? result
-  if (s.paasId !== p.paasId || (s.orderId && s.orderId !== p.context.orderId)) throw new Error('Payment mismatch')
+  if (String(s.paasId) !== String(p.paasId) || (s.orderId && String(s.orderId) !== String(p.context.orderId))) throw new Error('Payment mismatch')
   if (s.terminal !== true) return
   p.state = 'uncertain'
-  if (s.isTerminalFailure === true || /refund/i.test(s.status)) { p.state='failed'; return }
+  const status=String(s.status ?? '').toUpperCase()
+  p.link=null
+  if (/REFUND/.test(status)) {
+    p.state=['REFUNDED','REFUND_COMPLETED','REFUND_SUCCESS'].includes(status)?'refunded':'refundPending'
+    return
+  }
+  if (/CANCELLED|CANCELED/.test(status)) { p.state='cancelled'; return }
+  if (s.isTerminalFailure === true || /FAILED|CART_CHANGED|EXPIRED/.test(status)) { p.state='failed'; return }
   if (s.isTerminalSuccess !== true) return
   if (s.confirmed === true) { p.state='confirmed'; return }
+  if (p.statusOnly) return
   const response = await call('confirm_order',p.context)
   const confirmation = response.data ?? response
-  if (confirmation.orderId === p.context.orderId && confirmation.result === 'success') p.state='confirmed'
+  if (String(confirmation.orderId) === String(p.context.orderId) && confirmation.result === 'success') p.state='confirmed'
 }

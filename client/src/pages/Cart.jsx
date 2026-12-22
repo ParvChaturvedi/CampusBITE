@@ -1,18 +1,72 @@
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { api } from '../api'
 import { resolveExtras } from '../utils/options'
 
 export default function Cart() {
-  const { state } = useLocation()
+  const location=useLocation()
+  return <CartView key={location.key} state={location.state}/>
+}
+
+function CartView({state}) {
   const navigate = useNavigate()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [approved, approve] = useState(false)
   const [method, select] = useState('')
   const [draft, edit] = useState(null)
+  const [expired,setExpired]=useState(()=>Boolean(state?.expires && state.expires<=Date.now()))
+  useEffect(()=>{
+    if(!state?.expires)return
+    const timer=setTimeout(()=>{setExpired(true);approve(false)},Math.max(0,state.expires-Date.now()))
+    return ()=>clearTimeout(timer)
+  },[state?.expires])
   const bill = state?.summary
-  if (!bill) return <div>{state?.orderId && <h1 className="mb-4 text-xl font-bold">Order confirmed · {state.orderId}</h1>}<Link to="/home" className="underline">Return to Home</Link></div>
+  const preview=state?.preview
+  const [address,setAddress]=useState(preview?.selected || '')
+  useEffect(()=>{
+    window.scrollTo(0,0)
+    if(state?.orderId || state?.summary || state?.preview) return
+    let active=true
+    const timer=setTimeout(()=>{
+      api.checkout({action:'open'}).then(result=>{
+        if(active) navigate(result.payment?'/payment':'/cart',{replace:true,state:{...result,quantity:result.summary?.quantity}})
+      }).catch(err=>{if(active)setError(err.message)})
+    },0)
+    return ()=>{active=false;clearTimeout(timer)}
+  },[state,navigate])
+  async function refresh(){
+    setBusy(true)
+    setError('')
+    try{
+      const result=await api.checkout({action:'open',addressId:address})
+      navigate(result.payment?'/payment':'/cart',{replace:true,state:{...result,quantity:result.summary?.quantity}})
+    }catch(err){setError(err.message)}
+    finally{setBusy(false)}
+  }
+  if(!bill && !state?.orderId) return <section className="w-full self-start text-left">
+    <h1 className="mb-4 text-2xl font-black">Your Swiggy cart</h1>
+    {preview && <>
+      <h2 className="font-bold">{preview.restaurant}</h2>
+      {preview.items.map((item,i)=><div key={i} className="border-b border-stone-200 py-3">
+        {item.quantity} × {item.name}<p className="text-sm text-stone-600">{item.choices.join(' · ')}</p>
+      </div>)}
+      <p role="status" className="my-4 rounded-xl bg-orange-50 p-4 text-sm">{preview.message}</p>
+      {preview.addresses?.length>0 && <label className="block font-bold">Deliver to
+        <select className="mt-2 w-full rounded-xl border p-3 text-sm font-normal" value={address} disabled={busy} onChange={e=>setAddress(e.target.value)}>
+          {preview.addresses.map(a=><option key={a.id} value={a.id}>{a.label}{a.id===preview.alternate?' (cart address)':''}</option>)}
+        </select>
+        <span className="mt-2 block text-sm font-normal">{preview.addresses.find(a=>a.id===address)?.label}</span>
+      </label>}
+    </>}
+    {error && <p className="my-3 text-red-800" role="alert">{error}</p>}
+    {!preview && !error ? <p>Loading your cart…</p> :
+      <button disabled={busy} onClick={refresh} className="my-4 w-full rounded-xl bg-swiggy p-4 font-bold">{busy?'Checking Swiggy…':'Refresh bill'}</button>}
+    <Link to="/discover" className="block font-bold text-orange-800">Back to Discover</Link>
+  </section>
+  if (!bill) return <div>{state?.orderId && <><h1 className="mb-4 text-xl font-bold">Order confirmed · {state.orderId}</h1>
+    <Link to="/orders" state={{track:String(state.orderId)}} className="mb-4 block rounded-xl bg-swiggy p-3 font-bold">Track order</Link></>}
+    <Link to="/home" className="underline">Return to Home</Link></div>
   const original = bill.groups.map(g => bill.addons.filter(c => c.group === g.id).map(c => c.id))
   const picks = draft ?? original
   const extras = resolveExtras(bill.groups,picks)
@@ -26,22 +80,23 @@ export default function Cart() {
     approve(false)
     try {
       const { selection, quantity, token } = state
-      const result = await api.checkout({ action, selection, quantity, token, method, variants:state.variants, extras:picks })
+      const result = await api.checkout({ action:action==='review'?'open':action, selection, quantity, token, method, variants:state.variants, extras:picks })
       if (result.payment) return navigate('/payment',{replace:true})
       select('')
       edit(null)
-      navigate('/cart', { replace: true, state: result.orderId ? result : { selection, quantity, variants:state.variants, ...result } })
+      navigate('/cart', { replace: true, state: result.orderId ? result : { selection, quantity:result.summary?.quantity ?? quantity, variants:state.variants, ...result } })
     } catch (err) { setError(err.message) }
     finally { setBusy(false) }
   }
   return <section className="w-full self-start text-left">
     <Link className="font-bold text-orange-800" to="/home">← Home</Link>
     <h1 className="mt-5 text-2xl font-black">Review your order</h1>
+    {state.existingMatch && <p role="status" className="mt-3 rounded-xl bg-emerald-50 p-3 text-sm text-emerald-950">Already in your cart. We kept the existing quantity and choices.</p>}
     <p className="my-4 rounded-2xl bg-orange-50 p-4 text-sm"><strong>Deliver to</strong><br />{bill.address}</p>
     <h2 className="font-bold">{bill.restaurant}</h2>
-    <p>{bill.quantity} × {bill.name}</p>
-    <p className="mb-4 text-sm text-stone-600">{[...bill.variants,...bill.addons].map(c => c.name).join(' · ')}</p>
-    {bill.groups.length > 0 && <fieldset disabled={busy} className="mb-4 space-y-3 rounded-2xl bg-orange-50 p-4">
+    <div className="my-3 space-y-2">{(bill.items ?? [{name:bill.name,quantity:bill.quantity,choices:[...bill.variants,...bill.addons].map(c=>c.name)}]).map((item,i)=><div key={i} className="text-sm"><p>{item.quantity} × {item.name}</p>{item.choices?.length>0 && <p className="text-stone-600">{item.choices.join(' · ')}</p>}</div>)}</div>
+    {bill.items?.length>1 && <p className="mb-4 text-xs text-stone-600">These items are in one Swiggy cart. Extras below apply only to {bill.name}.</p>}
+    {bill.groups.length > 0 && <fieldset disabled={busy || expired || state.paymentBlocked} className="mb-4 space-y-3 rounded-2xl bg-orange-50 p-4">
       <h2 className="font-bold">Customize extras</h2>
       {bill.quantity > 1 && <p className="text-sm">These extras apply to all {bill.quantity} portions.</p>}
       {bill.groups.map((g,i) => <fieldset key={g.id}>
@@ -65,11 +120,13 @@ export default function Cart() {
     {changed && <p className="text-xs font-bold">Current bill before changes</p>}
     {[['Item total',bill.subtotal],['Delivery',bill.delivery],['Taxes and charges',bill.taxes],['To pay',bill.total]].map(([label,value]) =>
       <p key={label} className="flex justify-between border-t border-stone-100 py-3"><span>{label}</span><strong>₹{value}</strong></p>)}
-    <p className="text-sm">Swiggy payment options · {bill.methods.join(', ') || 'Unavailable'}</p>
     <fieldset disabled={busy} className="mt-5 space-y-4">
-      {changed || !bill.ready ? <p>{bill.groups.length ? 'Apply your required choices to review the final total.' : 'Swiggy could not verify available extras. Refresh the bill.'}</p> : bill.cash || bill.upi?.length ? <>
+      {state.paymentBlocked ? <div className="rounded-xl bg-orange-50 p-4 text-sm">
+        <p>Your cart is saved. Check the earlier UPI attempt before placing a new order.</p>
+        <Link className="mt-3 block font-bold text-orange-900 underline" to="/payment">Review previous payment</Link>
+      </div> : expired ? <p role="status">This bill expired. Refresh it to check the latest charges and choose payment again.</p> : changed || !bill.ready ? <p>{bill.groups.length ? 'Apply your required choices to review the final total.' : 'Swiggy could not verify available extras. Refresh the bill.'}</p> : bill.cash || bill.upi?.length ? <>
         <h2 className="font-bold">Choose payment method</h2>
-        {[...(bill.upi ?? []),...(bill.cash ? [{key:'cash',label:'Cash on delivery'}] : [])].map(m =>
+        {[...(bill.upi ?? []).filter(m=>m.kind==='qr'),...(bill.cash ? [{key:'cash',label:'Cash on delivery'}] : []),...(bill.upi ?? []).filter(m=>m.kind!=='qr')].map(m =>
           <label key={m.key} className="flex items-center gap-3 rounded-xl border border-stone-200 p-3 has-checked:bg-orange-50">
             <input type="radio" name="payment" checked={method===m.key} onChange={()=>{select(m.key);approve(false)}} />{m.label}
           </label>)}

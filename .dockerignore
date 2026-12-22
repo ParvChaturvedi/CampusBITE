@@ -1,0 +1,12 @@
+**
+!client/
+!client/**
+!server/
+!server/package*.json
+!server/src/
+!server/src/**
+**/node_modules
+**/dist
+**/.env*
+**/.git
+**/*.log

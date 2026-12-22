@@ -2,22 +2,22 @@ async function request(path, { signal, ...rest } = {}) {
   let response
   try {
     response = await fetch('/api/swiggy/' + path, {
-      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(30000)]) : AbortSignal.timeout(30000),
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(30000)]) : AbortSignal.timeout(path==='checkout'?50000:30000),
       mode: 'same-origin',
       credentials: 'same-origin',
       referrerPolicy: 'same-origin',
       ...rest,
     })
   } catch (error) {
-    if (error.name === 'TimeoutError') throw new Error('Request timed out after 30 seconds. Please retry.')
-    throw new Error('Could not reach the local app. Check the connection and retry.', { cause: error })
+    if (error.name === 'TimeoutError') throw new Error(path==='checkout'?'Checkout timed out. Check Swiggy Orders before trying again.':'Request timed out after 30 seconds. Please retry.')
+    throw new Error('Could not reach Swiggy Fit. Check your connection and retry.', { cause: error })
   }
   if (!response.headers.get('content-type')?.includes('application/json')) {
     if (response.status === 401) {
       throw Object.assign(new Error('Reconnect Swiggy to continue.'), { status: 401 })
     }
     if (response.status === 403) {
-      throw new Error('Request blocked (HTTP 403). Open http://localhost:5173 in a regular browser tab and retry.')
+      throw new Error('Request blocked. Open Swiggy Fit at its configured address and retry.')
     }
     if (response.status >= 500) {
       throw Object.assign(new Error(`The app could not reach the server (HTTP ${response.status}). Please retry.`), { status: response.status })
@@ -28,6 +28,8 @@ async function request(path, { signal, ...rest } = {}) {
   if (!response.ok) {
     const error = new Error(data.message || 'Request failed.')
     error.status = response.status
+    error.cartAddress = data.cartAddress
+    error.replacement = data.replacement
     error.retryAfter = data.retryAfter
     error.limitedAt = data.limitedAt
     throw error
@@ -36,6 +38,9 @@ async function request(path, { signal, ...rest } = {}) {
 }
 
 export const api = {
+  orders: (action='',body={}) => request('orders'+action,{
+    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),
+  }),
   community: (page,body) => request('community/'+page,body ? {
     method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),
   } : {}),

@@ -52,11 +52,11 @@ router.post('/together',async(req,res)=>{
     const code=clean(req.body.code,12).toUpperCase()
     if (!/^[A-F0-9]{12}$/.test(code)) return invalid(res,'Enter the 12-character invitation code.')
     row=await Invite.findOneAndUpdate({...active(),code,status:'open',host:{$ne:owner}},
-      {$set:{guest:owner,status:'pending'}},{new:true})
+      {$set:{guest:owner,status:'pending'}},{returnDocument:'after'})
   } else if (['accept','decline','cancel'].includes(action) && mongoose.isObjectIdOrHexString(id)) {
     const rule=action==='cancel' ? {$or:[{host:owner},{guest:owner}],status:{$ne:'closed'}} : {host:owner,status:'pending'}
     row=await Invite.findOneAndUpdate({_id:id,...active(),...rule},
-      {$set:{status:action==='accept'?'confirmed':'closed'}},{new:true})
+      {$set:{status:action==='accept'?'confirmed':'closed'}},{returnDocument:'after'})
   }
   if (!row) return invalid(res,'This invitation is unavailable, expired or already used.')
   res.json(publicInvite(row,owner))

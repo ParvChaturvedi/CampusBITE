@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { clientOrigin } from '../config.js'
 import { limited, menuRead } from '../services/menuReads.js'
 import { readWithHistory } from '../services/savedMenus.js'
 import { readFoodResult, readMenuPage } from './results.js'
@@ -7,7 +8,7 @@ import { auth } from '@modelcontextprotocol/sdk/client/auth.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 
 const serverUrl = new URL('https://mcp.swiggy.com/food')
-const redirectUrl = 'http://localhost:5173/api/swiggy/callback'
+const redirectUrl = clientOrigin + '/api/swiggy/callback'
 
 
 function provider(session) {
@@ -94,7 +95,8 @@ export async function withFood(session, run, options, reads) {
       connection ??= acquire(session)
       const {client} = connection
       await connection.ready
-      if (!['get_addresses', 'search_menu', 'get_food_cart', 'update_food_cart', 'place_food_order',
+      if (!['get_addresses', 'search_menu', 'get_food_cart', 'update_food_cart', 'flush_food_cart', 'place_food_order',
+        'get_food_orders','get_food_order_details','track_food_order','get_food_delivery_status',
         'get_payment_options', 'check_payment_status', 'confirm_order'].includes(name)) throw new Error('Unsupported tool')
       if (name === 'update_food_cart') {
         const schema = (await client.listTools()).tools.find(t => t.name === name)?.inputSchema
@@ -111,15 +113,40 @@ export async function withFood(session, run, options, reads) {
             const keys = field === 'addons' ? ['addon_id','addonId','id','choiceId'] : ['variation_id','variationId','id']
             const option = keys.find(k => props[k]) ?? keys[0]
             row[field] = item[field].map(c => ({ [group]: c.group, [option]: c.id,
-              ...(field === 'addons' && props.quantity ? {quantity:1} : {}) }))
+              ...(field === 'addons' && props.quantity ? {quantity:c.quantity ?? 1} : {}) }))
           }
           return row
         }) }
       }
       const result = await client.callTool({ name, arguments: args }, undefined, options)
       if (!['get_addresses','search_menu'].includes(name)) {
-        const payload = result.structuredContent ?? JSON.parse(result.content.find(c => c.type === 'text').text)
-        if (result.isError || !payload || payload.error || payload.success === false) throw new Error('Cart request failed')
+        const structured = result.structuredContent
+        const contentText = result.content?.find(c => c.type === 'text')?.text
+        let payload = structured && Object.keys(structured).length ? structured : null
+        if (!payload && contentText) {
+          try { payload = JSON.parse(contentText) } catch { /* MCP content may be a human-readable status. */ }
+        }
+        if (name === 'get_food_cart' && !result.isError && !payload?.error && payload?.success !== false) {
+          if (isEmptyCartNotice(payload,result.content))
+            return {addressId:payload?.addressId,data:{items:[],item_count:0}}
+          // Keep address and payment fields alongside data, even on success envelopes.
+          if (payload && payload.successful !== false && !payload.data?.error &&
+              payload.data?.success !== false && payload.data?.successful !== false) return payload
+          throw Object.assign(new Error('Cart unavailable'),{code:'INVALID_RESULT'})
+        }
+        if (result.isError || !payload || payload.error || payload.success === false) {
+          throw Object.assign(new Error('Swiggy tool response unavailable'), { code: result.isError || payload?.error ? 'TOOL_FAILED' : 'INVALID_RESULT' })
+        }
+        if(name==='place_food_order' && payload.data && typeof payload.data==='object'){
+          const {data,...outer}=payload
+          for(const key of ['orderId','paasId','addressId','cartId']){
+            if(outer[key]!=null && data[key]!=null && String(outer[key])!==String(data[key]))
+              throw Object.assign(new Error('Conflicting placement fields'),{code:'PLACEMENT_CONFLICT'})
+          }
+          return {...outer,...data}
+        }
+        if(name==='get_food_order_details' || name==='track_food_order')
+          return payload.order || payload.orders ? payload : payload.data ?? payload
         return payload.success === true ? payload.data : payload
       }
       return name === 'get_addresses' ? readFoodResult(result, 'addresses') : readMenuPage(result, args.offset)
@@ -146,6 +173,13 @@ export async function withFood(session, run, options, reads) {
 
 export function food(session, name, args) {
   return withFood(session, call => call(name, args),undefined,{id:session.id})
+}
+
+export function isEmptyCartNotice(payload,content) {
+  const message=content?.some(c=>c.type==='text' && /^\s*(?:swiggy(?: food)? )?cart is empty[.!]?\s*$/i.test(c.text))
+  const envelope=payload?.successful === true && payload.statusCode === 0 && payload.statusMessage === 'CART' &&
+    payload.data === null && !payload.items?.length && !payload.item_count && !payload.cart_id
+  return Boolean((payload == null && message) || (envelope && content?.some(c=>c.type==='text' && /\bcart is empty\b/i.test(c.text))))
 }
 
 

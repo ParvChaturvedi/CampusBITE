@@ -1,4 +1,6 @@
 import { Router } from 'express'
+import orders from './orders.js'
+import { clientOrigin } from '../config.js'
 import diary from './diary.js'
 import community from './community.js'
 import { Profile, digest, readProfile } from '../database.js'
@@ -16,7 +18,7 @@ import { checkout, rememberMeals } from '../services/checkout.js'
 router.use((req, res, next) => {
   res.set('Cache-Control', 'no-store')
   res.set('Referrer-Policy', 'no-referrer')
-  if (req.method === 'POST' && req.headers.origin !== 'http://localhost:5173') return res.sendStatus(403)
+  if (req.method === 'POST' && req.headers.origin !== clientOrigin) return res.sendStatus(403)
   next()
 })
 router.get('/status', async (req, res) => res.json({
@@ -63,6 +65,7 @@ router.use((req, res, next) => {
 })
 
 router.use('/diary',diary)
+router.use('/orders',orders)
 router.use('/community',community)
 router.post('/checkout', checkout)
 
@@ -208,7 +211,7 @@ router.use((error, req, res, next) => {
   if (error instanceof UnauthorizedError || error.code === 401 || error.name === 'InvalidGrantError') {
     return req.session.destroy(() => res.status(401).json({ message: 'Reconnect Swiggy to continue.' }))
   }
-  const action = req.path === '/addresses' ? 'load your saved addresses' : 'search menus'
+  const action = req.path.startsWith('/orders') ? 'load Swiggy orders' : req.path === '/addresses' ? 'load your saved addresses' : 'search menus'
   const reason = error.code === 'INVALID_RESULT' ? 'Unexpected response format'
     : error.code === 'TOOL_FAILED' ? 'Tool request rejected' : 'Connection failed'
   res.status(502).json({ message: `${reason} while trying to ${action}. Please retry.` })

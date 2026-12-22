@@ -1,7 +1,7 @@
 import { lazy, Suspense } from 'react'
 import { useEffect, useState } from 'react'
 import { api } from '../api'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { useApp } from '../store/useApp'
 import { goalLabels, diets, suggestionFor } from '../utils/profile'
 
@@ -15,7 +15,9 @@ export default function Discover() {
 
 function SearchView({saved}) {
   const { profile, recent: last, remember } = useApp()
-  const recent = saved ? null : last
+  const {state}=useLocation()
+  const recovery=!saved && state?.cartAddressId
+  const recent = saved || recovery ? null : last
   const suggestion = suggestionFor(profile)
   const [addresses, setAddresses] = useState(null)
   const [items, setItems] = useState(recent?.items ?? null)
@@ -88,12 +90,12 @@ function SearchView({saved}) {
         <form onSubmit={search} onChange={event => { if(event.target.name === 'addressId') setItems(null) }}>
           <fieldset disabled={busy} className="grid min-w-0 gap-3 text-sm font-semibold">
             <label htmlFor="address">Deliver to</label>
-            <select key={addresses ? 'loaded' : 'waiting'} disabled={!addresses?.length} id="address" name="addressId" required defaultValue={page?.addressId ?? addresses?.find(a => a.selected)?.id ?? ''} className="w-full rounded-xl border border-gray-300 p-3">
+            <select key={addresses ? 'loaded' : 'waiting'} disabled={!addresses?.length} id="address" name="addressId" required defaultValue={page?.addressId ?? (recovery ? addresses?.find(a=>a.id===recovery)?.id : addresses?.find(a => a.selected)?.id) ?? ''} className="w-full rounded-xl border border-gray-300 p-3">
               <option disabled value="">Choose an address</option>
               {addresses?.map(a => <option key={a.id} value={a.id}>{a.label}{saved && ' · '+a.count+' dishes'}</option>)}
             </select>
             <label htmlFor="dish">Dish</label>
-            <input id="dish" name="query" required={!saved} maxLength={100} defaultValue={page?.query ?? ''} placeholder={saved ? 'Leave blank to show all dishes' : suggestion ? 'Try ' + suggestion : 'Search dishes'} className="w-full rounded-xl border border-gray-300 p-3" />
+            <input id="dish" name="query" required={!saved} maxLength={100} defaultValue={page?.query ?? (recovery ? state.dish?.slice(0,100) : '')} placeholder={saved ? 'Leave blank to show all dishes' : suggestion ? 'Try ' + suggestion : 'Search dishes'} className="w-full rounded-xl border border-gray-300 p-3" />
             <button disabled={!addresses?.length || wait>0} className="cursor-pointer rounded-xl bg-swiggy p-3 font-bold disabled:opacity-60">{wait ? 'Retry in '+wait+'s' : busy ? 'Searching…' : saved ? 'Search recent menus' : 'Search meals'}</button>
           </fieldset>
         </form>
